@@ -44,7 +44,7 @@ Run `teaching-ir init-directory --help` for the available options. All subsequen
 After having downloaded the CSV file of the corpora submissions from Google, download the submitted `documents.jsonl` files from Google Drive and convert them like so:
 
 ```shell
-teaching-ir convert-documents-csv /path/to/documents.csv <PATH-TO-COURSE-DIRECTORY>/documents
+teaching-ir convert-documents-csv /path/to/documents.csv <PATH-TO-COURSE-DIRECTORY>/corpora/
 ```
 
 Files uploaded via the Google Form are private to the form owner, so the command cannot download them as is. Make the uploads temporarily public while running the command:

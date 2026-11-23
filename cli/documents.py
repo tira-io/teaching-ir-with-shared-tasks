@@ -8,11 +8,11 @@ CSV) to a `documents/` directory, with one sub-directory (containing
 from json import dumps, loads
 from pathlib import Path
 from re import compile as re_compile
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import parse_qs, urlparse
 from warnings import warn
 
-from click import echo
+from click import Choice, echo, prompt
 from pandas import DataFrame, isna, read_csv, to_datetime
 from requests import RequestException, session
 from slugify import slugify
@@ -29,6 +29,13 @@ _SEPARATOR_PATTERN = re_compile(r"[\s,;]+")
 # "12.10.2026 15:11:22", depending on the locale.
 _TIMESTAMP_FORMATS = ("%Y/%m/%d %I:%M:%S %p", "%d.%m.%Y %H:%M:%S")
 _REQUIRED_FIELDS = ("docno", "url", "title", "text")
+# Allowed value types and maximum lengths of fields to suggest as required fields.
+_FIELD_CONSTRAINTS: Mapping[str, tuple[tuple[type, ...], int | None]] = {
+    "docno": ((str, int), 256),
+    "url": ((str,), 2048),
+    "title": ((str,), 1024),
+    "text": ((str,), None),
+}
 # Lists the downloaded files a collection was converted from, to skip it on re-runs.
 _SOURCES_MARKER_NAME = ".sources"
 
@@ -119,12 +126,63 @@ def _source(title: str, author: str) -> str:
     return f"collection '{title}' by {author}"
 
 
+def _prompt_field_renames(
+    document: Mapping[str, Any],
+    missing: Sequence[str],
+    location: str,
+) -> dict[str, str]:
+    """
+    Ask which of the document's fields (of a fitting type and length) to rename
+    to each missing required field, showing an example value for each.
+    Returns a mapping from the original to the required field name.
+    """
+    echo(f"Document in {location} is missing fields: {', '.join(missing)}.")
+    renames: dict[str, str] = {}
+    for required_field in missing:
+        types, max_length = _FIELD_CONSTRAINTS[required_field]
+        candidates = [
+            field
+            for field, value in document.items()
+            if field not in _REQUIRED_FIELDS
+            and field not in renames
+            and isinstance(value, types)
+            and not isinstance(value, bool)
+            and (max_length is None or len(str(value)) <= max_length)
+        ]
+        if len(candidates) == 0:
+            echo(f"No fields could be used as '{required_field}'.")
+            continue
+        echo(f"Fields that could be used as '{required_field}':")
+        for field in candidates:
+            example = " ".join(str(document[field]).split())
+            if len(example) > 60:
+                example = example[:59] + "…"
+            echo(f"  {field}: {example}")
+        # Suggest a field that only differs in case, e.g., `DocNo`.
+        default = next(
+            (field for field in candidates if field.lower() == required_field),
+            "",
+        )
+        field = prompt(
+            f"Field to use as '{required_field}' (empty to skip its documents)",
+            type=Choice([*candidates, ""]),
+            default=default,
+            show_choices=False,
+            show_default=default != "",
+        )
+        if field != "":
+            renames[field] = required_field
+    return renames
+
+
 def _read_documents(
     paths: Iterable[Path],
     source: str | None = None,
 ) -> Iterable[Mapping[str, Any]]:
     for path in paths:
         warned = False
+        # Field renames asked for once per file, if any fields are missing.
+        renames: dict[str, str] | None = None
         with (
             path.open("rb") as file,
             tqdm(
@@ -155,6 +213,17 @@ def _read_documents(
                     warn(f"Skipping invalid JSON in {location}.")
                     warned = True
                     continue
+                if not isinstance(document, dict):
+                    warn(f"Skipping non-object JSON in {location}.")
+                    warned = True
+                    continue
+                missing = [field for field in _REQUIRED_FIELDS if field not in document]
+                if len(missing) > 0 and renames is None:
+                    progress.clear()
+                    renames = _prompt_field_renames(document, missing, location)
+                for field, required_field in (renames or {}).items():
+                    if field in document:
+                        document[required_field] = document.pop(field)
                 missing = [field for field in _REQUIRED_FIELDS if field not in document]
                 if len(missing) > 0:
                     warn(
@@ -243,11 +312,14 @@ def _sources_marker(paths: Iterable[Path]) -> str:
 def _is_up_to_date(collection_path: Path, sources_marker: str) -> bool:
     """
     Whether a collection was already converted from exactly these downloaded
-    files, with the same size.
+    files, with the same size. Empty collections are never up to date, so that
+    they are converted again (e.g., to fix missing fields).
     """
     documents_path = collection_path / "documents.jsonl"
     marker_path = collection_path / _SOURCES_MARKER_NAME
     if not documents_path.exists() or not marker_path.exists():
+        return False
+    if documents_path.stat().st_size == 0:
         return False
     return marker_path.read_text(encoding="utf-8") == sources_marker
 

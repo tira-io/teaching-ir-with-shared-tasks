@@ -43,6 +43,7 @@ Most commands operate on a **course directory** whose `config.json` is written b
 
 - `pool-documents` additionally needs `chatnoir-index` (and optionally `irds-id`) in `config.json`, which `init-directory` does not write; it also hard-codes `topic-mapping.jsonl` instead of reading `team-mapping`. It never overwrites an existing `doccano-judgment-pool.jsonl`.
 - `build-chatnoir` defaults to the Docker images `ghcr.io/tira-io/teaching-ir-with-shared-tasks/{chatnoir-complete,chatnoir-ir-datasets-indexer}:0.0.1` (publish locally built `:local` images there with [scripts/publish-chatnoir-images.sh](scripts/publish-chatnoir-images.sh)), and discovers corpora as subdirectories of `corpora-base` that contain a `documents.jsonl` (`docno`/`url`/`title`/`text` per line).
+- If a submitted JSONL file lacks `docno`/`url`/`title`/`text`, `convert-documents-csv` prompts once per file which field (of a fitting type and length, with an example value each) to rename instead; an empty answer skips its documents. Collections are only re-converted when their downloads change (`.sources` marker) or they are empty, so delete a non-empty collection directory to fix it again.
 - Doccano credentials can come from `DOCCANO_URL`, `DOCCANO_USERNAME`, `DOCCANO_PASSWORD` env vars (otherwise prompted).
 - Topic/document CSV column names are tied to the Google Forms (some German, e.g. `Zeitstempel`).
 - `doccano-client` is pinned to a git fork (see comment in [pyproject.toml](pyproject.toml)); don't swap it for the PyPI release.
@@ -51,4 +52,4 @@ Most commands operate on a **course directory** whose `config.json` is written b
 
 ## Tests
 
-Tests live next to the code as `cli/test_<module>.py` and must not need Docker, a Doccano instance, or network access (fake lookups with `monkeypatch`). Existing tests cover topics conversion and docno resolution, corpus discovery and the Kubernetes manifest, Doccano naming helpers, and `group_user_name`. Not yet covered: [cli/documents.py](cli/documents.py) (document-collection CSV → metadata, Google Drive URL parsing).
+Tests live next to the code as `cli/test_<module>.py` and must not need Docker, a Doccano instance, or network access (fake lookups with `monkeypatch`). Existing tests cover topics conversion and docno resolution, corpus discovery and the Kubernetes manifest, Doccano naming helpers, `group_user_name`, and prompting for missing JSONL document fields. Not yet covered: the rest of [cli/documents.py](cli/documents.py) (document-collection CSV → metadata, Google Drive URL parsing).
