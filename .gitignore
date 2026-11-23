@@ -171,3 +171,5 @@ qrels.txt
 
 .DS_Store
 
+ir-ws*/
+ir-ss*/
