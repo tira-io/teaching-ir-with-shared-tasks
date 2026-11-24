@@ -55,7 +55,7 @@ include-package-data = true
 namespaces = false
 
 [tool.setuptools.package-data]
-"*" = ["*.txt", "*.md", "*.rst"]
+"*" = ["*.txt", "*.md", "*.rst", "*.sh"]
 
 [tool.setuptools_scm]
 
