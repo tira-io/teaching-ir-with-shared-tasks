@@ -69,7 +69,7 @@ def cli() -> None:
 
 
 _DEFAULT_TOPICS_FILENAME = "topics.xml"
-_DEFAULT_RUNS_DIRNAME = "runs"
+_DEFAULT_RUNS_DIRNAME = "retrieval/runs"
 _DEFAULT_CORPORA_BASE_DIRNAME = "corpora"
 _DEFAULT_TEAM_MAPPING_FILENAME = "topic-mapping.jsonl"
 _DOCCANO_LABEL_CONFIGS_FILENAME = "doccano-label-configs.json"
@@ -322,18 +322,27 @@ def build_chatnoir(
 
     es_host = f"http://{container_name}:9200"
     s3_endpoint = f"http://{container_name}:9000"
-    for corpus in corpora:
+    # One commit per corpus, each continuing from the previous commit, so
+    # that every corpus ends up in its own image layer.
+    for position, corpus in enumerate(corpora, start=1):
         chatnoir_docker.index_corpus(network_name, es_host, s3_endpoint, indexer_image, corpus)
-    chatnoir_docker.refresh_indices(container_name, corpora)
+        chatnoir_docker.refresh_indices(container_name, [corpus])
 
-    needs_restart = chatnoir_docker.update_search_indices(container_name, corpora)
-    if needs_restart:
-        chatnoir_docker.restart_container(container_name)
-        chatnoir_docker.wait_for_elasticsearch(container_name)
+        if chatnoir_docker.update_search_indices(container_name, [corpus]):
+            chatnoir_docker.restart_container(container_name)
+            chatnoir_docker.wait_for_elasticsearch(container_name)
 
-    chatnoir_docker.commit_and_remove_container(
-        container_name, network_name, [image_tag_versioned, image_tag_latest]
-    )
+        is_last = position == len(corpora)
+        step_tag = f"{image_repository}:{course_name}-{version_suffix}-step{position}"
+        tags = [image_tag_versioned, image_tag_latest] if is_last else [step_tag]
+        chatnoir_docker.commit_container(container_name, tags)
+        chatnoir_docker.remove_container(container_name)
+        if not is_last:
+            chatnoir_docker.ensure_chatnoir_container(
+                container_name, network_name, step_tag, ports
+            )
+            chatnoir_docker.wait_for_elasticsearch(container_name)
+    chatnoir_docker.remove_network(network_name)
 
     echo("")
     echo(
@@ -602,14 +611,49 @@ def pool_documents(
     pooling_depth: int,
 ) -> None:
     """
-    Create top-k pools of documents retrieved by TIREx baselines using ChatNoir.
+    Create top-k pools of documents from the runs of run-retrieval (retrieval/runs/*/output/run.txt).
     """
-    from cli.tirex import pool_documents
+    from cli.retrieval import pool_retrieval_runs
 
-    pool_documents(
-        path=directory,
-        pooling_depth=pooling_depth,
-    )
+    pool_retrieval_runs(directory, pooling_depth)
+
+
+@cli.command()
+@argument(
+    "course_path",
+    type=PathType(
+        exists=True,
+        file_okay=False,
+        dir_okay=True,
+        resolve_path=True,
+        allow_dash=False,
+        path_type=Path,
+    ),
+)
+@option(
+    "--approach",
+    type=str,
+    default="ir-benchmarks/tira-ir-starter/Index (tira-ir-starter-pyterrier)",
+    show_default=True,
+    help="TIRA approach (<task>/<team>/<software>) used to build the index.",
+)
+@option(
+    "--recompute",
+    is_flag=True,
+    default=False,
+    help="Rebuild the index even if one already exists.",
+)
+def run_retrieval(
+    course_path: Path,
+    approach: str,
+    recompute: bool,
+) -> None:
+    """
+    Concatenate all document collections to retrieval/concatenated-corpus, build an index of them using TIRA, and run several retrieval models (BM25, DPH, PL2, ...) on the course topics.
+    """
+    from cli.retrieval import run_retrieval
+
+    run_retrieval(course_path, approach=approach, recompute=recompute)
 
 
 def read_topics(topics_path: Path):

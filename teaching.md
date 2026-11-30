@@ -113,20 +113,43 @@ teaching-ir convert-topics-csv-to-xml --release --coauthors-path coauthors.txt /
 
 This will then also export a list with newline-separated names of coauthors to include.
 
-## Run the pooling via ChatNoir and TIREx
+
+## Build a retrieval index and run retrieval models over all document collections
+
+Concatenate all `documents/<id>/documents.jsonl` files (skipping duplicate docnos) to `retrieval/concatenated-corpus/documents.jsonl` (docnos truncated to their first 45 characters, which must stay unique, with the mapping to the original docnos in `docno-mapping.jsonl` next to it; this works around the retrieval software truncating longer docnos in its runs), build a PyTerrier index of them with TIRA/TIREx, and run 14 `tira-ir-starter-pyterrier` retrieval models (BM25, DFIC, DFIZ, DFR_BM25, DFRee, DFReeKLIM, DirichletLM, DLH, DPH, Hiemstra_LM, IFB2, LGD, PL2, TF_IDF) with the index and the course topics (`topics` in `config.json`, using each topic's `<title>`) as input. Needs Docker; check with `tira-cli verify-installation --local-only`:
+
+```shell
+teaching-ir run-retrieval <PATH-TO-COURSE-DIRECTORY>
+```
+
+The index is written to `retrieval/index/` and the runs to `retrieval/runs/<model>/output/run.txt`; pass `--recompute` to redo the concatenation and index and rerun all models (otherwise existing results are reused).
+
+### Create a manual run with an agent
+
+After `run-retrieval` has finished, a coding agent can produce a manual run as an additional baseline. Give it the following instructions (replace `COURSE` with the course directory, e.g., `ir-ws26`):
+
+> Create a manual run for all topics of `COURSE` and write it to `COURSE/retrieval/runs/manual/output/run.txt`.
+>
+> Inputs: the topics (file named by `topics` in `COURSE/config.json`; use title, description, and narrative), the 14 automatic runs in `COURSE/retrieval/runs/*/output/run.txt`, the corpus `COURSE/retrieval/concatenated-corpus/documents.jsonl` (`docno`/`url`/`title`/`text` per line), and the PyTerrier index in `COURSE/retrieval/index/`. Use `scripts/manual_run_helper.py COURSE ...` (Python standard library only; `candidates TOPIC` shows the documents most retrieved by the automatic runs, fused via reciprocal rank; `find TOPIC REGEX` searches titles/URLs; `show DOCNO` prints a document). You may also use grep or the index to find documents the automatic runs missed.
+>
+> For **every** topic, go through the candidates and actually read them. Judge each against the topic's description and narrative (respect what the narrative marks as not relevant), and select **exactly 15 distinct documents** that are relevant. Rank them by their probability of being relevant (most probably relevant first).
+>
+> Write one line per selected document in TREC format `TOPIC Q0 DOCNO RANK SCORE manual-agent`, with `RANK` from 1 to 15 and `SCORE` your estimated probability of relevance (between 0 and 1, not increasing with rank). Do not invent docnos, and do not fill topics with documents you have not read. Finally, run `python3 scripts/manual_run_helper.py COURSE validate` and fix all reported problems.
+
+
+## Run the pooling
 
 If you want to look at some recent iterations of this pattern, please have a look here: [https://github.com/OpenWebSearch/wows-code/tree/main/ecir26/collection#setting-up-doccano-step-by-step](https://github.com/OpenWebSearch/wows-code/tree/main/ecir26/collection#setting-up-doccano-step-by-step).
 
-Create top-k pools of documents retrieved by TIREx baselines (using the previously exported `topics.xml` file).
+Create top-k pools of documents from the runs of `run-retrieval` (all `retrieval/runs/*/output/run.txt`, including a [manual run](#create-a-manual-run-with-an-agent)), with the documents taken from `retrieval/concatenated-corpus`. Run [`run-retrieval`](#build-a-retrieval-index-and-run-retrieval-models-over-all-document-collections) first.
 
-Please create a `config.json` file with the following details:
+Please make sure that the `config.json` file contains the following details (written by `init-directory`; `runs` is where `run-retrieval` writes the runs):
 
 ```json
 {
     "topics": "THE_NAME_OF_THE_TOPICS_FILE",
-    "runs": "runs",
-    "team-mapping": "topic-mapping.jsonl",
-    "chatnoir-index": "THE_CHATNOIR_INDEX"
+    "runs": "retrieval/runs",
+    "team-mapping": "topic-mapping.jsonl"
 }
 ```
 
@@ -136,7 +159,7 @@ Please create a file `topic-mapping.jsonl` with lines like:
 {"account": "ir-25-fsu-51", "topics": ["51"]}
 ```
 
-Now, you can run the pooling
+Documents listed in the topics' `relevant_docnos` (original docnos) are added to the pools. Now, you can run the pooling
 
 ```shell
 teaching-ir pool-documents --pooling-depth XX directory

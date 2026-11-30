@@ -29,9 +29,10 @@ CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs all of these, wit
 |---|---|
 | [cli/topics.py](cli/topics.py) | Google Forms topics CSV → TREC-style `topics.xml`; resolves ChatNoir cache URLs to docnos (HTTP cached in `.web_cache/`) |
 | [cli/documents.py](cli/documents.py) | Google Forms document-collection CSV → `documents/<id>/{documents.jsonl,metadata.yml}` plus merged collection; downloads Google Drive files (cached in `.drive_cache/`) |
-| [cli/chatnoir_docker.py](cli/chatnoir_docker.py) | `build-chatnoir`: drives Docker via `subprocess` to start an all-in-one ChatNoir container, index corpora, commit it to an image, and emit a Kubernetes manifest |
+| [cli/chatnoir_docker.py](cli/chatnoir_docker.py) | `build-chatnoir`: drives Docker via `subprocess` to start an all-in-one ChatNoir container, index corpora (one commit/image layer per corpus), and emit a Kubernetes manifest |
 | [cli/docker_assets/index_local_corpus.py](cli/docker_assets/index_local_corpus.py) | Mounted into the *unmodified* `chatnoir-ir-datasets-indexer` image; monkey-patches it to index a local `documents.jsonl` and upload it to MinIO. Runs inside that image, not in this venv (imports `boto3`, `chatnoir_ir_datasets_indexer`) |
-| [cli/tirex.py](cli/tirex.py) | Pooling: ChatNoir + PyTerrier baseline runs → trectools pool → `doccano-judgment-pool.jsonl`; also corpus subsampling and TIRA group creation |
+| [cli/tirex.py](cli/tirex.py) | Corpus subsampling and TIRA group creation |
+| [cli/retrieval.py](cli/retrieval.py) | `run-retrieval`: concatenates all `documents/<id>/documents.jsonl` (dedup by docno) to `retrieval/concatenated-corpus/`, builds an index via TIRA (`retrieval/index/`), runs 14 PyTerrier retrieval models on the topics (`retrieval/runs/<model>/output/run.txt`); `pool_retrieval_runs` (`pool-documents`) pools these runs into `doccano-judgment-pool.jsonl` |
 | [cli/judgments.py](cli/judgments.py) | Doccano: create per-group users/projects and upload pools; export qrels; clean up. Default annotation guidelines in [cli/guidelines.md](cli/guidelines.md) (shipped as package data) |
 | [cli/utils.py](cli/utils.py) | Shared helpers (e.g. `group_user_name`) |
 
@@ -41,7 +42,7 @@ Most commands operate on a **course directory** whose `config.json` is written b
 
 ## Gotchas
 
-- `pool-documents` additionally needs `chatnoir-index` (and optionally `irds-id`) in `config.json`, which `init-directory` does not write; it also hard-codes `topic-mapping.jsonl` instead of reading `team-mapping`. It never overwrites an existing `doccano-judgment-pool.jsonl`.
+- `pool-documents` pools `retrieval/runs/*/output/run.txt` (run `run-retrieval` first) and reads `topics` and `team-mapping` from `config.json`. It never overwrites an existing `doccano-judgment-pool.jsonl`.
 - `build-chatnoir` defaults to the Docker images `ghcr.io/tira-io/teaching-ir-with-shared-tasks/{chatnoir-complete,chatnoir-ir-datasets-indexer}:0.0.1` (publish locally built `:local` images there with [scripts/publish-chatnoir-images.sh](scripts/publish-chatnoir-images.sh)), and discovers corpora as subdirectories of `corpora-base` that contain a `documents.jsonl` (`docno`/`url`/`title`/`text` per line).
 - If a submitted JSONL file lacks `docno`/`url`/`title`/`text`, `convert-documents-csv` prompts once per file which field (of a fitting type and length, with an example value each) to rename instead; an empty answer skips its documents. Collections are only re-converted when their downloads change (`.sources` marker) or they are empty, so delete a non-empty collection directory to fix it again.
 - Doccano credentials can come from `DOCCANO_URL`, `DOCCANO_USERNAME`, `DOCCANO_PASSWORD` env vars (otherwise prompted).
