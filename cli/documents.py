@@ -19,15 +19,14 @@ from slugify import slugify
 from tqdm import tqdm
 from yaml import SafeDumper, safe_dump  # type: ignore[import-untyped]
 
+from cli.utils import parse_form_timestamp
+
 _session = session()
 
 _DOWNLOAD_CACHE_PATH = Path(".drive_cache")
 _DRIVE_DOWNLOAD_URL = "https://drive.usercontent.google.com/download"
 _DRIVE_FILE_PATH_PATTERN = re_compile(r"/file/d/([^/]+)")
 _SEPARATOR_PATTERN = re_compile(r"[\s,;]+")
-# Google Sheets exports timestamps like "2026/10/12 3:11:22 PM OESZ" or
-# "12.10.2026 15:11:22", depending on the locale.
-_TIMESTAMP_FORMATS = ("%Y/%m/%d %I:%M:%S %p", "%d.%m.%Y %H:%M:%S")
 _REQUIRED_FIELDS = ("docno", "url", "title", "text")
 # Allowed value types and maximum lengths of fields to suggest as required fields.
 _FIELD_CONSTRAINTS: Mapping[str, tuple[tuple[type, ...], int | None]] = {
@@ -48,20 +47,6 @@ def _str_representer(dumper: SafeDumper, data: str) -> Any:
 
 # FIXME: Do not modify this globally, just in the function where it is needed.
 SafeDumper.add_representer(str, _str_representer)
-
-
-def _parse_timestamp(timestamp: str) -> Any:
-    # Strip trailing time zone abbreviations (e.g., "OESZ"), not parseable.
-    parts = timestamp.strip().split(" ")
-    if parts[-1].isalpha() and parts[-1] not in ("AM", "PM"):
-        parts = parts[:-1]
-    timestamp = " ".join(parts)
-    for timestamp_format in _TIMESTAMP_FORMATS:
-        try:
-            return to_datetime(timestamp, format=timestamp_format)
-        except ValueError:
-            continue
-    raise ValueError(f"Could not parse timestamp: {timestamp}")
 
 
 def _split(value: Any) -> list[str]:
@@ -385,7 +370,7 @@ def convert_documents_csv(
         },
         inplace=True,
     )
-    df["timestamp"] = df["timestamp"].map(_parse_timestamp)
+    df["timestamp"] = df["timestamp"].map(parse_form_timestamp)
 
     # Normalize strings.
     for column in (

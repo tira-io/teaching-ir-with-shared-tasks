@@ -13,6 +13,8 @@ from pandas import isna, read_csv, to_datetime
 from requests import RequestException, session
 from tqdm import tqdm
 
+from cli.utils import parse_form_timestamp
+
 _session = session()
 _cache = FileCache(".web_cache", forever=True)
 _session = CacheControl(_session, _cache)
@@ -71,7 +73,7 @@ def convert_topics_csv_to_xml(
         },
         inplace=True,
     )
-    df["timestamp"] = to_datetime(df["timestamp"], format="%d.%m.%Y %H:%M:%S")
+    df["timestamp"] = df["timestamp"].map(parse_form_timestamp)
 
     # Normalize strings.
     df["title"] = df["title"].str.strip()
